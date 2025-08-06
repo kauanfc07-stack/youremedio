@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Sistema Completo de Lembrete de Remédios com Notificações e Histórico</title>
+  <style>
+    /* ... (estilos anteriores mantidos) ... */
+    body {
+      font-family: Arial, sans-serif;
+      margin: 20px;
+      max-width: 600px;
+    }
+    input, button, select, textarea {
+      margin: 5px 0;
+      padding: 8px;
+      width: 100%;
+      box-sizing: border-box;
+    }
+    button {
+      width: auto;
+      cursor: pointer;
+    }
+    .remedio-item {
+      border: 1px solid #ccc;
+      padding: 12px;
+      margin-bottom: 10px;
+      border-radius: 6px;
+      background: #f9f9f9;
+    }
+    .remedio-item hr {
+      margin: 10px 0;
+    }
+    .btn-small {
+      padding: 6px 12px;
+      font-size: 0.9em;
+      margin-right: 5px;
+    }
+    #listaRemedios p {
+      margin: 10px 0;
+    }
+    .hidden { display: none; }
+    #status, #statusRemedio, #statusBula, #statusCompartilhar, #statusHistorico {
+      font-weight: bold;
+      margin-top: 10px;
+      color: darkgreen;
+    }
+    #status.error, #statusRemedio.error, #statusBula.error, #statusCompartilhar.error, #statusHistorico.error {
+      color: darkred;
+    }
+  </style>
+</head>
+<body>
+  <h1>Sistema de Lembrete de Remédios</h1>
+
+  <section id="auth-section">
+    <h2>Login / Cadastro</h2>
+    <input id="email" type="email" placeholder="Email" />
+    <input id="senha" type="password" placeholder="Senha" />
+    <button id="btnCriarConta">Criar Conta</button>
+    <button id="btnLogin">Entrar</button>
+    <button id="btnLogout" class="hidden">Sair</button>
+    <p id="status"></p>
+  </section>
+
+  <hr />
+
+  <section id="form-remedio" class="hidden">
+    <h2>Cadastro de Remédios</h2>
+    <input id="nome" type="text" placeholder="Nome do remédio" />
+    <input id="dosagem" type="text" placeholder="Dosagem (ex: 500mg)" />
+    <input id="frequencia" type="number" placeholder="Frequência (vezes por dia)" min="1" />
+    <input id="horarios" type="text" placeholder="Horários (ex: 08:00,14:00,20:00)" />
+    <input id="duracao" type="number" placeholder="Duração do tratamento (dias)" min="1" />
+    <input id="modoUso" type="text" placeholder="Modo de uso (ex: após refeições)" />
+    <button id="btnAdicionarRemedio">Adicionar / Atualizar Remédio</button>
+    <p id="statusRemedio"></p>
+  </section>
+
+  <hr />
+
+  <section id="listaRemediosSection" class="hidden">
+    <h2>📋 Remédios Cadastrados</h2>
+    <div id="listaRemedios">
+      <p>Carregando remédios...</p>
+    </div>
+  </section>
+
+  <hr />
+
+  <section id="historicoSection" class="hidden">
+    <h2>📊 Histórico de Medicação</h2>
+    <div id="listaHistorico">
+      <p>Carregando histórico...</p>
+    </div>
+    <p id="statusHistorico"></p>
+  </section>
+
+  <hr />
+
+  <section id="bulaSection" class="hidden">
+    <h2>Consulta de Bula Simulada</h2>
+    <input id="bulaBusca" type="text" placeholder="Digite o nome do remédio para buscar a bula" />
+    <button id="btnBuscarBula">Buscar Bula</button>
+    <div id="resultadoBula"></div>
+    <p id="statusBula"></p>
+  </section>
+
+  <hr />
+
+  <section id="compartilharSection" class="hidden">
+    <h2>Compartilhar Tratamento</h2>
+    <input id="emailCuidador" type="email" placeholder="Email do cuidador" />
+    <button id="btnCompartilharEmail">Enviar por E-mail</button>
+    <button id="btnCompartilharWhats">Compartilhar via WhatsApp</button>
+    <p id="statusCompartilhar"></p>
+  </section>
+
+  <!-- Firebase SDKs -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-messaging-compat.js"></script>
+
+  <!-- EmailJS SDK -->
+  <script src="https://cdn.jsdelivr.net/npm/emailjs-com@3/dist/email.min.js"></script>
+
+  <script>
+    // CONFIGURAÇÃO FIREBASE - TROQUE PELOS SEUS DADOS DO FIREBASE
+    const firebaseConfig = {
+      apiKey: "AIzaSyASGjc4VFEyC_UuAS_e5OBNtX-i_bem4YI",
+      authDomain: "youremedio.firebaseapp.com",
+      projectId: "youremedio",
+      storageBucket: "youremedio.firebasestorage.app",
+      messagingSenderId: "youremedio.firebasestorage.app",
+      appId: "1:5117344302:web:497c2126e8f21115583dbf",
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+    const messaging = firebase.messaging();
+
+    // Inicializar EmailJS - TROQUE PELOS SEUS DADOS DO EMAILJS
+    emailjs.init("SEU_EMAILJS_USERID");
+
+    // ELEMENTOS DO DOM
+    const status = document.getElementById("status");
+    const statusRemedio = document.getElementById("statusRemedio");
+    const statusBula = document.getElementById("statusBula");
+    const statusCompartilhar = document.getElementById("statusCompartilhar");
+    const statusHistorico = document.getElementById("statusHistorico");
+
+    const formRemedio = document.getElementById("form-remedio");
+    const listaRemediosSection = document.getElementById("listaRemediosSection");
+    const bulaSection = document.getElementById("bulaSection");
+    const compartilharSection = document.getElementById("compartilharSection");
+    const historicoSection = document.getElementById("historicoSection");
+
+    // AUTENTICAÇÃO
+    const emailInput = document.getElementById("email");
+    const senhaInput = document.getElementById("senha");
+    const btnCriarConta = document.getElementById("btnCriarConta");
+    const btnLogin = document.getElementById("btnLogin");
+    const btnLogout = document.getElementById("btnLogout");
+
+    btnCriarConta.addEventListener("click", () => {
+      const email = emailInput.value.trim();
+      const senha = senhaInput.value.trim();
+      if (!email || !senha) {
+        status.textContent = "Preencha email e senha para criar conta.";
+        status.className = "error";
+        return;
+      }
+      auth.createUserWithEmailAndPassword(email, senha)
+        .then(userCredential => {
+          status.textContent = "Conta criada e logado como " + userCredential.user.email;
+          status.className = "";
+          emailInput.value = "";
+          senhaInput.value = "";
+        })
+        .catch(error => {
+          status.textContent = "Erro: " + error.message;
+          status.className = "error";
+        });
+    });
+
+    btnLogin.addEventListener("click", () => {
+      const email = emailInput.value.trim();
+      const senha = senhaInput.value.trim();
+      if (!email || !senha) {
+        status.textContent = "Preencha email e senha para entrar.";
+        status.className = "error";
+        return;
+      }
+      auth.signInWithEmailAndPassword(email, senha)
+        .then(userCredential => {
+          status.textContent = "Logado como " + userCredential.user.email;
+          status.className = "";
+          emailInput.value = "";
+          senhaInput.value = "";
+          pedirPermissaoNotificacao(); // Pede permissão para notificações assim que logar
+        })
+        .catch(error => {
+          status.textContent = "Erro: " + error.message;
+          status.className = "error";
+        });
+    });
+
+    btnLogout.addEventListener("click", () => {
+      auth.signOut()
+        .then(() => {
+          status.textContent = "Deslogado com sucesso.";
+          status.className = "";
+        });
+    });
+
+    // Ações após login/logout
+    auth.onAuthStateChanged(user => {
+      if (user) {
+        formRemedio.classList.remove("hidden");
+        listaRemediosSection.classList.remove("hidden");
+        bulaSection.classList.remove("hidden");
+        compartilharSection.classList.remove("hidden");
+        historicoSection.classList.remove("hidden");
+        btnLogout.classList.remove("hidden");
+        btnCriarConta.classList.add("hidden");
+        btnLogin.classList.add("hidden");
+        carregarRemedios();
+        carregarHistorico();
+        status.textContent = "Logado como: " + user.email;
+        status.className = "";
+        pedirPermissaoNotificacao(); // tenta pedir permissão para notificações
+      } else {
+        formRemedio.classList.add("hidden");
+        listaRemediosSection.classList.add("hidden");
+        bulaSection.classList.add("hidden");
+        compartilharSection.classList.add("hidden");
+        historicoSection.classList.add("hidden");
+        btnLogout.classList.add("hidden");
+        btnCriarConta.classList.remove("hidden");
+        btnLogin.classList.remove("hidden");
+        document.getElementById("listaRemedios").innerHTML = "";
+        document.getElementById("listaHistorico").innerHTML = "";
+        status.textContent = "Você não está logado.";
+      }
+    });
+
+    // FUNÇÃO PARA PEDIR PERMISSÃO E PEGAR TOKEN DO FCM
+    async function pedirPermissaoNotificacao() {
+      try {
+        const permission = await Notification.requestPermission();
+        if (permission === "granted") {
+          const token = await messaging.getToken({ vapidKey: 'SUA_VAPID_KEY' });
+          console.log("Token de notificação:", token);
+          // Salvar token no Firestore
+          const user = auth.currentUser;
+          if (user) {
+            await db.collection("users").doc(user.uid).set({
+              fcmToken: token
+            }, { merge: true });
+          }
+        } else {
+          console.log("Permissão para notificações negada");
+        }
+      } catch (error) {
+        console.error("Erro ao obter permissão de notificação:", error);
+      }
+    }
+
+    // CADASTRO / EDIÇÃO REMÉDIO
+    let editandoRemedioId = null;
+    const btnAdicionarRemedio = document.getElementById("btnAdicionarRemedio");
+
+    btnAdicionarRemedio.addEventListener("click", async () => {
+      statusRemedio.textContent = "";
+      statusRemedio.className = "";
+
+      const nome = document.getElementById("nome").value.trim();
+      const dosagem = document.getElementById("dosagem").value.trim();
+      const frequencia = parseInt(document.getElementById("frequencia").value);
+      const horarios = document.getElementById("horarios").value.trim();
+      const duracao = parseInt(document.getElementById("duracao").value);
+      const modoUso = document.getElementById("modoUso").value.trim();
+
+      if (!nome || !dosagem || !frequencia || !horarios || !duracao || !modoUso) {
+        statusRemedio.textContent = "Preencha todos os campos.";
+        statusRemedio.className = "error";
+        return;
+      }
+
+      const user = auth.currentUser;
+      if (!user) {
+        statusRemedio.textContent = "Usuário não está logado.";
+        statusRemedio.className = "error";
+        return;
+      }
+
+      const horariosArray = horarios.split(",").map(h => h.trim());
+
+      try {
+        if (editandoRemedioId) {
+          await db.collection("users").doc(user.uid).collection("medicamentos").doc(editandoRemedioId).update({
+            nome, dosagem, frequencia, horarios: horariosArray, duracao, modoUso
+          });
+          statusRemedio.textContent = "Remédio atualizado com sucesso!";
+        } else {
+          await db.collection("users").doc(user.uid).collection("medicamentos").add({
+            nome, dosagem, frequencia, horarios: horariosArray, duracao, modoUso,
+            dataCadastro: new Date()
+          });
+          statusRemedio.textContent = "Remédio cadastrado com sucesso!";
+        }
+        limparFormulario();
+        carregarRemedios();
+        editandoRemedioId = null;
+        statusRemedio.className = "";
+      } catch (error) {
+        statusRemedio.textContent = "Erro: " + error.message;
+        statusRemedio.className = "error";
+      }
+    });
+
+    function limparFormulario() {
+      document.getElementById("nome").value = "";
+      document.getElementById("dosagem").value = "";
+      document.getElementById("frequencia").value = "";
+      document.getElementById("horarios").value = "";
+      document.getElementById("duracao").value = "";
+      document.getElementById("modoUso").value = "";
+      editandoRemedioId = null;
+      btnAdicionarRemedio.textContent = "Adicionar / Atualizar Remédio";
+    }
+
+    // LISTAR REMÉDIOS COM BOTÃO PARA CONFIRMAR TOMADA
+    async function carregarRemedios() {
+      const user = auth.currentUser;
+      if (!user) return;
+
+      const lista = document.getElementById("listaRemedios");
+      lista.innerHTML = "<p>Carregando remédios...</p>";
+
+      try {
+        const snapshot = await db.collection("users").doc(user.uid).collection("medicamentos").orderBy("dataCadastro", "desc").get();
+
+        if (snapshot.empty) {
+          lista.innerHTML = "<p>Nenhum remédio cadastrado.</p>";
+          return;
+        }
+
+        lista.innerHTML = "";
+
+        snapshot.forEach(doc => {
+          const dados = doc.data();
+          const div = document.createElement("div");
+          div.classList.add("remedio-item");
+          div.innerHTML = `
+            <strong>${dados.nome}</strong> - ${dados.dosagem} <br>
+            Frequência: ${dados.frequencia} vez(es) ao dia<br>
+            Horários: ${Array.isArray(dados.horarios) ? dados.horarios.join(", ") : dados.horarios} <br>
+            Duração: ${dados.duracao} dia(s) <br>
+            Modo de uso: ${dados.modoUso} <br>
+            <button class="btn-small btn-editar" data-id="${doc.id}">Editar</button>
+            <button class="btn-small btn-excluir" data-id="${doc.id}">Excluir</button>
+            <button class="btn-small btn-tomado" data-id="${doc.id}">Confirme que tomou</button>
+            <button class="btn-small btn-compartilhar" data-id="${doc.id}">Compartilhar</button>
+          `;
+          lista.appendChild(div);
+        });
+
+        document.querySelectorAll(".btn-editar").forEach(btn => {
+          btn.addEventListener("click", async (e) => {
+            const id = e.target.dataset.id;
+            await carregarRemedioParaEditar(id);
+          });
+        });
+
+        document.querySelectorAll(".btn-excluir").forEach(btn => {
+          btn.addEventListener("click", async (e) => {
+            const id = e.target.dataset.id;
+            if(confirm("Confirma exclusão do remédio?")) {
+              await excluirRemedio(id);
+            }
+          });
+        });
+
+        document.querySelectorAll(".btn-tomado").forEach(btn => {
+          btn.addEventListener("click", async (e) => {
+            const id = e.target.dataset.id;
+            await registrarTomada(id, "Tomado");
+          });
+        });
+
+        document.querySelectorAll(".btn-compartilhar").forEach(btn => {
+          btn.addEventListener("click", async (e) => {
+            const id = e.target.dataset.id;
+            compartilharRemedioIndividual(id);
+          });
+        });
+
+      } catch (error) {
+        lista.innerHTML = `<p class="error">Erro ao carregar: ${error.message}</p>`;
+      }
+    }
+
+    async function carregarRemedioParaEditar(id) {
+      const user = auth.currentUser;
+      if (!user) return;
+
+      try {
+        const doc = await db.collection("users").doc(user.uid).collection("medicamentos").doc(id).get();
+        if (!doc.exists) return alert("Remédio não encontrado");
+
+        const dados = doc.data();
+        document.getElementById("nome").value = dados.nome;
+        document.getElementById("dosagem").value = dados.dosagem;
+        document.getElementById("frequencia").value = dados.frequencia;
+        document.getElementById("horarios").value = Array.isArray(dados.horarios) ? dados.horarios.join(", ") : dados.horarios;
+        document.getElementById("duracao").value = dados.duracao;
+        document.getElementById("modoUso").value = dados.modoUso;
+        editandoRemedioId = id;
+        btnAdicionarRemedio.textContent = "Salvar alterações";
+      } catch (error) {
+        alert("Erro ao carregar remédio para editar: " + error.message);
+      }
+    }
+
+    async function excluirRemedio(id) {
+      const user = auth.currentUser;
+      if (!user) return;
+
+      try {
+        await db.collection("users").doc(user.uid).collection("medicamentos").doc(id).delete();
+        carregarRemedios();
+      } catch (error) {
+        alert("Erro ao excluir: " + error.message);
+      }
+    }
+
+    // Função para registrar que o usuário tomou o remédio
+    async function registrarTomada(remedioId, statusTomada = "Tomado") {
+      const user = auth.currentUser;
+      if (!user) return;
+
+      const agora = new Date();
+
+      try {
+        await db.collection("users").doc(user.uid).collection("historico").add({
+          remedioId,
+          status: statusTomada, // "Tomado" ou "Esquecido"
+          dataHora: agora
+        });
+        alert("Registro salvo: " + statusTomada);
+        carregarHistorico();
+      } catch (error) {
+        alert("Erro ao registrar tomada: " + error.message);
+      }
+    }
+
+    // CARREGAR HISTÓRICO
+    async function carregarHistorico() {
+      const user = auth.currentUser;
+      if (!user) return;
+
+      const container = document.getElementById("listaHistorico");
+      container.innerHTML = "<p>Carregando histórico...</p>";
+
+      try {
+        // Buscar histórico do usuário
+        const histSnapshot = await db.collection("users").doc(user.uid).collection("historico").orderBy("dataHora", "desc").limit(30).get();
+
+        if (histSnapshot.empty) {
+          container.innerHTML = "<p>Nenhum histórico registrado.</p>";
+          return;
+        }
+
+        // Para mostrar o nome do remédio, buscamos os dados dos remédios uma vez
+        const remediosSnapshot = await db.collection("users").doc(user.uid).collection("medicamentos").get();
+        const remediosMap = {};
+        remediosSnapshot.forEach(doc => {
+          remediosMap[doc.id] = doc.data().nome;
+        });
+
+        container.innerHTML = "";
+
+        histSnapshot.forEach(doc => {
+          const h = doc.data();
+          const nomeRemedio = remediosMap[h.remedioId] || "Remédio removido";
+          const dataHoraFormat = new Date(h.dataHora.seconds * 1000).toLocaleString("pt-BR");
+
+          const div = document.createElement("div");
+          div.classList.add("remedio-item");
+          div.innerHTML = `
+            <strong>${nomeRemedio}</strong> - ${h.status} <br>
+            Em: ${dataHoraFormat}
+          `;
+          container.appendChild(div);
+        });
+
+      } catch (error) {
+        container.innerHTML = `<p class="error">Erro ao carregar histórico: ${error.message}</p>`;
+      }
+    }
+
+    // BULAS SIMULADAS
+    const bulas = {
+      "Paracetamol": {
+        contraIndicacoes: "Não usar se tiver alergia ao Paracetamol.",
+        efeitosColaterais: "Náuseas, tontura.",
+        modoUso: "Tomar após as refeições."
+      },
+      "Ibuprofeno": {
+        contraIndicacoes: "Úlcera gástrica, gravidez no primeiro trimestre.",
+        efeitosColaterais: "Dor de estômago, azia.",
+        modoUso: "Tomar com alimentos."
+      }
+    };
+
+    document.getElementById("btnBuscarBula").addEventListener("click", () => {
+      const busca = document.getElementById("bulaBusca").value.trim();
+      statusBula.textContent = "";
+      const resultado = document.getElementById("resultadoBula");
+      resultado.innerHTML = "";
+      if (!busca) {
+        statusBula.textContent = "Digite o nome do remédio para buscar.";
+        statusBula.className = "error";
+        return;
+      }
+
+      const bula = bulas[busca];
+      if (!bula) {
+        statusBula.textContent = "Bula não encontrada para este remédio.";
+        statusBula.className = "error";
+        return;
+      }
+
+      resultado.innerHTML = `
+        <p><strong>Contraindicações:</strong> ${bula.contraIndicacoes}</p>
+        <p><strong>Efeitos colaterais:</strong> ${bula.efeitosColaterais}</p>
+        <p><strong>Modo de uso:</strong> ${bula.modoUso}</p>
+      `;
+      statusBula.textContent = "";
+      statusBula.className = "";
+    });
+
+    // COMPARTILHAR TRATAMENTO
+    function gerarTextoTratamentoCompleto() {
+      return new Promise(async (resolve) => {
+        const user = auth.currentUser;
+        if (!user) return resolve("");
+
+        const snapshot = await db.collection("users").doc(user.uid).collection("medicamentos").get();
+        let texto = "Tratamento completo:\n\n";
+        snapshot.forEach(doc => {
+          const d = doc.data();
+          texto += `${d.nome} (${d.dosagem}), ${d.frequencia}x/dia\n`;
+          texto += `  Horários: ${Array.isArray(d.horarios) ? d.horarios.join(", ") : d.horarios}\n`;
+          texto += `  Duração: ${d.duracao} dia(s)\n`;
+          texto += `  Modo de uso: ${d.modoUso}\n\n`;
+        });
+        resolve(texto);
+      });
+    }
+
+    document.getElementById("btnCompartilharEmail").addEventListener("click", async () => {
+      statusCompartilhar.textContent = "";
+      statusCompartilhar.className = "";
+
+      const emailCuidador = document.getElementById("emailCuidador").value.trim();
+      if (!emailCuidador) {
+        statusCompartilhar.textContent = "Digite o e-mail do cuidador.";
+        statusCompartilhar.className = "error";
+        return;
+      }
+
+      const texto = await gerarTextoTratamentoCompleto();
+
+      emailjs.send("service_seu_service_id", "template_seu_template_id", {
+        to_email: emailCuidador,
+        message: texto,
+        from_name: auth.currentUser.email
+      })
+      .then(() => {
+        statusCompartilhar.textContent = "Tratamento enviado por e-mail com sucesso!";
+        statusCompartilhar.className = "";
+      }, (error) => {
+        statusCompartilhar.textContent = "Erro ao enviar e-mail: " + error.text;
+        statusCompartilhar.className = "error";
+      });
+    });
+
+    document.getElementById("btnCompartilharWhats").addEventListener("click", async () => {
+      statusCompartilhar.textContent = "";
+      statusCompartilhar.className = "";
+
+      const texto = await gerarTextoTratamentoCompleto();
+      const urlTexto = encodeURIComponent(texto);
+      const url = `https://wa.me/?text=${urlTexto}`;
+      window.open(url, "_blank");
+    });
+
+    async function compartilharRemedioIndividual(id) {
+      const user = auth.currentUser;
+      if (!user) return alert("Usuário não logado");
+
+      try {
+        const doc = await db.collection("users").doc(user.uid).collection("medicamentos").doc(id).get();
+        if (!doc.exists) return alert("Remédio não encontrado");
+
+        const d = doc.data();
+        let texto = `Remédio: ${d.nome} (${d.dosagem})\n`;
+        texto += `Frequência: ${d.frequencia}x por dia\n`;
+        texto += `Horários: ${Array.isArray(d.horarios) ? d.horarios.join(", ") : d.horarios}\n`;
+        texto += `Duração: ${d.duracao} dia(s)\n`;
+        texto += `Modo de uso: ${d.modoUso}\n`;
+
+        if (confirm("Deseja compartilhar por e-mail? (Cancelar para WhatsApp)")) {
+          const emailCuidador = prompt("Digite o e-mail do cuidador para envio:");
+          if (!emailCuidador) return alert("E-mail inválido.");
+
+          emailjs.send("service_seu_service_id", "template_seu_template_id", {
+            to_email: emailCuidador,
+            message: texto,
+            from_name: auth.currentUser.email
+          }).then(() => {
+            alert("Remédio enviado por e-mail com sucesso!");
+          }, (error) => {
+            alert("Erro ao enviar e-mail: " + error.text);
+          });
+        } else {
+          const urlTexto = encodeURIComponent(texto);
+          const url = `https://wa.me/?text=${urlTexto}`;
+          window.open(url, "_blank");
+        }
+      } catch (error) {
+        alert("Erro ao compartilhar: " + error.message);
+      }
+    }
+  </script>
+</body>
+</html>
